@@ -1,0 +1,15 @@
+server:
+  port: 8763
+
+management:
+  server:
+    port: 8773
+
+eureka:
+  instance:
+    hostname: peer3
+  client:
+    register-with-eureka: true
+    fetch-registry: true
+    service-url:
+      defaultZone: https://eureka-client:${discovery.client.password}@peer1:8761/eureka/,https://eureka-client:${discovery.client.password}@peer2:8762/eureka/

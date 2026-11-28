@@ -1,3 +1,46 @@
 spring:
   application:
     name: server-discovery
+  config:
+    import:
+      - optional:file:.env.spring[.properties]
+
+server:
+  port: ${SERVER_PORT}
+  ssl:
+    enabled: true
+    key-store: file:${TLS_KEYSTORE:/etc/ssl/discovery/discovery-keystore.p12}
+    key-store-password: ${TLS_KEYSTORE_PASSWORD:Am9Le9hc7ikuollem9Nissay}
+    key-store-type: PKCS12
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      show-details: when_authorized
+      probes:
+        enabled: true
+
+eureka:
+  server:
+    enable-self-preservation: true
+    renewal-percent-threshold: 0.85
+    eviction-interval-timer-in-ms: 10000
+    response-cache-update-interval-ms: 10000
+    use-read-only-response-cache: false
+  instance:
+    instance-id: ${spring.application.name}:${eureka.instance.hostname}:${server.port}
+    prefer-ip-address: false
+    non-secure-port: ${server.port}
+    secure-port-enabled: false
+    non-secure-port-enabled: true
+    secure-port: ${server.port}
+
+discovery:
+  admin:
+    password: ${DISCOVERY_ADMIN_PASSWORD:Oz5wHRlmsTCmfWw5}
+  client:
+    password: ${DISCOVERY_CLIENT_PASSWORD:shjDvcTWxtYX9NHp}
