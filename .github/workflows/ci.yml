@@ -1,4 +1,4 @@
-name: INVENTORY-SAAS CI
+name: SERVER-DISCOVERY CI
 
 on:
   push:
@@ -77,9 +77,9 @@ jobs:
             exit 1
           fi
 
-          cp "${VALID_JARS[0]}" inventory-saas.jar
+          cp "${VALID_JARS[0]}" server-discovery.jar
 
-          sha256sum inventory-saas.jar > SHA256SUMS
+          sha256sum server-discovery.jar > SHA256SUMS
 
           echo "Generated files:"
           ls -lh server-discovery.jar SHA256SUMS
@@ -208,7 +208,7 @@ jobs:
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ github.ref_name }}
-          name: Inventory SaaS ${{ github.ref_name }}
+          name: Server Discovery ${{ github.ref_name }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
