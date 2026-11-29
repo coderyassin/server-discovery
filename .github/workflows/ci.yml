@@ -1,0 +1,216 @@
+name: INVENTORY-SAAS CI
+
+on:
+  push:
+    branches:
+      - main
+
+    tags:
+      - 'v*'
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JAVA_VERSION: '25'
+  APP_NAME: server-discovery
+
+jobs:
+
+  # ==========================================
+  # JOB 1 - CI
+  # ==========================================
+
+  ci:
+    name: CI - Tests and Compilation
+    runs-on: ubuntu-latest
+
+    env:
+      SPRING_PROFILES_ACTIVE: test
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v5.1.0
+
+      - name: Set up Java
+        uses: actions/setup-java@v5.7.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+
+      - name: Give Maven wrapper permission
+        run: chmod +x mvnw
+
+      - name: Run tests and package application
+        run: ./mvnw -B clean verify
+
+      - name: Prepare JAR and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          JARS=(target/*.jar)
+
+          # Exclude Spring Boot original JARs
+          VALID_JARS=()
+
+          for JAR in "${JARS[@]}"; do
+            if [[ -f "$JAR" && "$JAR" != *.jar.original ]]; then
+              VALID_JARS+=("$JAR")
+            fi
+          done
+
+          if [[ ${#VALID_JARS[@]} -ne 1 ]]; then
+            echo "Expected exactly one executable JAR."
+            printf '%s\n' "${VALID_JARS[@]}"
+            exit 1
+          fi
+
+          cp "${VALID_JARS[0]}" inventory-saas.jar
+
+          sha256sum inventory-saas.jar > SHA256SUMS
+
+          echo "Generated files:"
+          ls -lh server-discovery.jar SHA256SUMS
+
+      - name: Upload JAR artifact
+        uses: actions/upload-artifact@v4.6.1
+        with:
+          name: server-discovery-${{ github.sha }}
+          path: |
+            server-discovery.jar
+            SHA256SUMS
+          retention-days: 7
+
+  # ==========================================
+  # JOB 2 - SONARCLOUD QUALITY ANALYSIS
+  # ==========================================
+  sonarcloud:
+    name: Code Quality - SonarCloud
+    runs-on: ubuntu-latest
+    needs: ci
+
+    env:
+      SPRING_PROFILES_ACTIVE: test
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v5.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java
+        uses: actions/setup-java@v5.7.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - name: Give Maven wrapper permission
+        run: chmod +x mvnw
+
+      - name: Build and analyze with SonarCloud
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          ./mvnw -B clean verify \
+            org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }} \
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }} \
+            -Dsonar.qualitygate.wait=true
+
+  # ==========================================
+  # JOB 3 - DEPENDENCY SECURITY SCAN
+  # ==========================================
+  dependency-security:
+    name: Security - OWASP Dependency-Check
+    runs-on: ubuntu-latest
+    needs: [ ci, sonarcloud ]
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v5.1.0
+
+      - name: Set up Java
+        uses: actions/setup-java@v5.7.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+
+      - name: Give Maven wrapper permission
+        run: chmod +x mvnw
+
+      - name: Scan Maven dependencies
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: |
+          ./mvnw -B --no-transfer-progress \
+            org.owasp:dependency-check-maven:13.0.0:check \
+            -DnvdApiKeyEnvironmentVariable=NVD_API_KEY \
+            -DfailBuildOnCVSS=7.0 \
+            -Dformats=HTML,JSON \
+            -DfailOnError=true
+
+      - name: Upload dependency security report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-security-report
+          path: |
+            target/dependency-check-report.html
+            target/dependency-check-report.json
+          if-no-files-found: warn
+          retention-days: 15
+
+  # ==========================================
+  # JOB 4 - GITHUB RELEASE
+  # ==========================================
+
+  release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [ ci, sonarcloud, dependency-security ]
+
+    # Only publish when a version tag is pushed
+    if: startsWith(github.ref, 'refs/tags/v')
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Validate version tag
+        shell: bash
+        run: |
+          if [[ ! "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid version tag: ${GITHUB_REF_NAME}"
+            echo "Expected format: v1.0.0"
+            exit 1
+          fi
+
+      - name: Download JAR artifact
+        uses: actions/download-artifact@v4.2.1
+        with:
+          name: server-discovery-${{ github.sha }}
+          path: release-assets
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Inventory SaaS ${{ github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/server-discovery.jar
+            release-assets/SHA256SUMS
